@@ -136,6 +136,16 @@ function ChatKeys({ account, channel }: { account: string; channel: string; }) {
             toggleChannel(channel, false);
             setStatus("Protection removed. Future messages are plaintext. Saved keys are retained so old history can be recovered.");
         }}>Turn off for this channel</Button>
+        <Button disabled={disabled || !saved} variant="dangerSecondary" onClick={() => run(async () => {
+            const vault = await DataStore.get<Vault>(context);
+            if (!vault) throw new Error("No saved keys for this channel.");
+            try { await openKeys(vault, password, context); }
+            catch { throw new Error("Wrong vault password or damaged saved keys. Nothing was deleted."); }
+            if (UserStore.getCurrentUser()?.id !== account) throw new Error("Account changed. Reopen settings.");
+            await DataStore.del(context);
+            lockChat(channel); drafts.delete(context); setKeys(emptyKeys()); setPassword(""); setSaved(false);
+            setStatus("Saved keys deleted from this device for this channel. Encryption stays on and sending is blocked until you save new keys or turn it off. Messages stay encrypted; you need your backed-up private key to read them again.");
+        })}>Delete saved keys for this channel</Button>
         </div>
         <p className="vc-encrypted-chats-setup-status" role="status">{status}</p>
     </section>;

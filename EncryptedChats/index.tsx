@@ -17,12 +17,14 @@ import { GifPreviews } from "./previews";
 import { encryptedUploads, EncryptedImages, handleEncryptedPaste } from "./images";
 import { previewUrl } from "./media";
 import { clearDrafts, Setup } from "./setup";
+import { promptUnlock, resetUnlockPrompts } from "./unlock";
 
-export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Protect for me only encrypts a server channel or thread to yourself alone with a key derived from your own private key. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting.";
+export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Protect for me only encrypts a server channel or thread to yourself alone with a key derived from your own private key. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting: a vault password prompt appears when you open a protected channel, send, edit or turn encryption on while locked.";
 export const settings = definePluginSettings({
     encryptPastedImages: { type: OptionType.BOOLEAN, default: false, description: "Encrypt images pasted into the message box before upload in enabled encrypted chats. Unsupported files are blocked. Unlock keys first." },
     showEncryptionLabel: { type: OptionType.BOOLEAN, default: false, description: "Show the Encrypted text label beside the lock icon next to message authors." },
     showEncryptedText: { type: OptionType.BOOLEAN, default: false, description: "Show the encrypted code underneath decrypted messages." },
+    promptForPassword: { type: OptionType.BOOLEAN, default: true, description: "Ask for your vault password when you open a protected channel whose keys are locked." },
     lastChannel: { type: OptionType.STRING, default: "", hidden: true, description: "Last selected DM." },
     blockUnsupported: { type: OptionType.BOOLEAN, default: false, description: "Block unsupported content detected in regular composer sends in encrypted chats." },
     previewGifs: { type: OptionType.BOOLEAN, default: false, description: "Fetch and display local Tenor/Giphy/GIF previews on desktop. Media hosts see your IP; no Discord embed is needed." },
@@ -43,6 +45,10 @@ export function sessionFor(id: string) {
     const session = sessions.get(id);
     if (!session || session.account !== UserStore.getCurrentUser()?.id) throw new Error("Unlock this encrypted chat in plugin settings first.");
     return session;
+}
+export function chatLocked(id: string) {
+    const account = UserStore.getCurrentUser()?.id;
+    return !account || sessions.get(id)?.account !== account;
 }
 export function useSessionRevision() {
     const [revision, setRevision] = useState(0);
@@ -85,8 +91,9 @@ async function decryptEdit(channelId: string, content: string) {
 }
 
 async function startDecryptedEdit(payload: EditPayload & { content: string; }) {
-    const content = await decryptEdit(payload.channelId, payload.content).catch(error => {
-        notify(error instanceof Error && error.message.includes("Unlock") ? error.message : "Cannot decrypt this message for editing.");
+    const content = await decryptEdit(payload.channelId, payload.content).catch(() => {
+        if (chatLocked(payload.channelId)) void promptUnlock(payload.channelId);
+        else notify("Cannot decrypt this message for editing.");
         return payload.content;
     });
     FluxDispatcher.dispatch({ ...payload, type: "MESSAGE_START_EDIT", content, encryptedChatsDecrypted: true });
@@ -166,6 +173,11 @@ export default definePlugin({
         if (!props.message.content.startsWith(PREFIX)) return props;
         return { ...props, content: [<MessageText key="encrypted-chats-text" message={props.message} original={props.content} />] };
     },
+    flux: {
+        CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
+            if (channelId && settings.store.promptForPassword && protectedChat(channelId) && chatLocked(channelId)) void promptUnlock(channelId, true);
+        }
+    },
     settings,
     settingsAboutComponent: Setup,
     start() {
@@ -176,7 +188,7 @@ export default definePlugin({
         window.removeEventListener("paste", handleEncryptedPaste, true);
         const index = FluxDispatcher._interceptors.indexOf(interceptEdit);
         if (index !== -1) FluxDispatcher._interceptors.splice(index, 1);
-        sessions.clear(); clearDrafts(); refresh();
+        sessions.clear(); clearDrafts(); resetUnlockPrompts(); refresh();
     },
     async onBeforeMessageSend(channelId, message, options, props) {
         if (!protectedChat(channelId)) return;
@@ -195,7 +207,8 @@ export default definePlugin({
             message.validNonShortcutEmojis = [];
             message.invalidEmojis = [];
         } catch (error) {
-            notify(error instanceof Error ? error.message : "Encryption failed. Message blocked.");
+            if (chatLocked(channelId)) void promptUnlock(channelId);
+            else notify(error instanceof Error ? error.message : "Encryption failed. Message blocked.");
             return { cancel: true };
         }
     },
@@ -213,7 +226,8 @@ export default definePlugin({
             message.validNonShortcutEmojis = [];
             message.invalidEmojis = [];
         } catch (error) {
-            notify(error instanceof Error ? error.message : "Encryption failed. Edit blocked.");
+            if (chatLocked(channelId)) void promptUnlock(channelId);
+            else notify(error instanceof Error ? error.message : "Encryption failed. Edit blocked.");
             return { cancel: true };
         }
     }

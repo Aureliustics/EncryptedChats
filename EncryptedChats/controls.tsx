@@ -8,8 +8,9 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { IconComponent } from "@utils/types";
 import { React, showToast } from "@webpack/common";
 
-import { settings, toggleChannel } from "./index";
+import { chatLocked, settings, toggleChannel } from "./index";
 import { attachEncryptedImage } from "./images";
+import { promptUnlock } from "./unlock";
 
 export const LockIcon: IconComponent = ({ width = 20, height = 20, className }) => <svg width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
     <rect x="5" y="10" width="14" height="11" rx="2" />
@@ -27,9 +28,10 @@ export const EncryptionToggle: ChatBarButtonFactory = ({ channel, isAnyChat }) =
     const { channels } = settings.use(["channels"]);
     if (!isAnyChat) return null;
     const enabled = channels.split(",").includes(channel.id);
-    const label = enabled ? "Encryption on. Click to turn off; right-click to attach an encrypted image." : "Encryption off. Click to protect this channel. Unlock keys in plugin settings before sending.";
+    const label = enabled ? "Encryption on. Click to turn off; right-click to attach an encrypted image." : "Encryption off. Click to protect this channel. Enter your vault password when asked, or set up keys in plugin settings.";
     return <ChatBarButton tooltip={label} onClick={() => {
         toggleChannel(channel.id, !enabled);
+        if (!enabled && chatLocked(channel.id)) { void promptUnlock(channel.id); return; }
         showToast({ text: enabled ? "Encryption off for this channel. Messages you send will be plaintext." : "Encryption on for this channel. Sending is blocked until its keys are unlocked.", variant: "default" });
     }} onContextMenu={event => {
         event.preventDefault();
