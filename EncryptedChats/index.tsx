@@ -11,14 +11,14 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, FluxDispatcher, Parser, React, showToast, UserStore, useEffect, useState } from "@webpack/common";
 
-import { decrypt, deriveKey, encrypt, PREFIX } from "./crypto";
+import { decrypt, deriveKey, encrypt, PREFIX, publicFromPrivate } from "./crypto";
 import { EncryptionBadge, EncryptionToggle, LockIcon } from "./controls";
 import { GifPreviews } from "./previews";
 import { encryptedUploads, EncryptedImages, handleEncryptedPaste } from "./images";
 import { previewUrl } from "./media";
 import { clearDrafts, Setup } from "./setup";
 
-export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting.";
+export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Protect for me only encrypts a server channel or thread to yourself alone with a key derived from your own private key. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting.";
 export const settings = definePluginSettings({
     encryptPastedImages: { type: OptionType.BOOLEAN, default: false, description: "Encrypt images pasted into the message box before upload in enabled encrypted chats. Unsupported files are blocked. Unlock keys first." },
     showEncryptionLabel: { type: OptionType.BOOLEAN, default: false, description: "Show the Encrypted text label beside the lock icon next to message authors." },
@@ -66,7 +66,8 @@ export async function unlockChat(channel: string, privateKey: string, peerKey: s
     const account = UserStore.getCurrentUser()?.id;
     if (!dm || ![0, 1, 3, 5, 10, 11, 12].includes(dm.type) || !account) throw new Error("Choose a text channel, DM or group DM.");
     const peer = dm.type === 1 ? dm.recipients[0] : peerId?.trim();
-    if (!peer || !/^\d{15,22}$/.test(peer) || peer === account) throw new Error("Enter the other person's Discord user ID.");
+    if (!peer || !/^\d{15,22}$/.test(peer)) throw new Error("Enter the other person's Discord user ID.");
+    if (peer === account && peerKey.trim() !== await publicFromPrivate(privateKey)) throw new Error("Your own user ID is only allowed with your own public key. Use Protect for me only.");
     if (dm.type === 1 && peerId && peerId !== peer) throw new Error("The user ID does not match this DM.");
     if (dm.type === 3 && !dm.recipients.includes(peer)) throw new Error("That user is not in this group DM.");
     const [outgoing, incoming] = await Promise.all([

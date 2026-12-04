@@ -120,6 +120,12 @@ function ChatKeys({ account, channel }: { account: string; channel: string; }) {
             toggleChannel(channel, true);
             setStatus(`Saved locally. Chat protected and unlocked. Peer fingerprint: ${await fingerprint(value.peerKey)}. Verify before sending.`);
         })}>Save and protect chat</Button>
+        <Button disabled={disabled || !keys.privateKey || dm?.type === 1 || dm?.type === 3} onClick={() => run(async () => {
+            const value = await persist({ ...keys, peerKey: await publicFromPrivate(keys.privateKey), peerId: account });
+            await unlockChat(channel, value.privateKey, value.peerKey, value.peerId);
+            toggleChannel(channel, true);
+            setStatus(`Saved locally. Channel protected for you only with a key derived from your private key. Your fingerprint: ${await fingerprint(value.publicKey)}. Back up your private key and vault password.`);
+        })}>Protect for me only</Button>
         <Button disabled={busy} onClick={() => run(() => attachEncryptedImage(channel))}>Attach encrypted image</Button>
         <Button disabled={busy} onClick={() => {
             lockChat(channel); drafts.delete(context); setKeys(emptyKeys()); setPassword("");
