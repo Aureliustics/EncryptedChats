@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { generateKeys, deriveKey, encrypt, decrypt, fingerprint } from "./crypto.ts";
+import { generateKeys, deriveKey, encrypt, decrypt, fingerprint } from "../EncryptedChats/crypto.ts";
 
 const alice = await generateKeys();
 const bob = await generateKeys();

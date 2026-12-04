@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { generateKeys, publicFromPrivate } from "./crypto.ts";
-import { sealKeys, openKeys } from "./vault.ts";
+import { generateKeys, publicFromPrivate } from "../EncryptedChats/crypto.ts";
+import { sealKeys, openKeys } from "../EncryptedChats/vault.ts";
 
 const pair = await generateKeys();
 assert.equal(await publicFromPrivate(pair.privateKey), pair.publicKey);

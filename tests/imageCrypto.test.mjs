@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { generateKeys, deriveKey } from "./crypto.ts";
-import { encryptImage, decryptImage, imageMime, MAX_IMAGE_BYTES } from "./imageCrypto.ts";
+import { generateKeys, deriveKey } from "../EncryptedChats/crypto.ts";
+import { encryptImage, decryptImage, imageMime, MAX_IMAGE_BYTES } from "../EncryptedChats/imageCrypto.ts";
 
 const a = await generateKeys(), b = await generateKeys();
 const sender = await deriveKey(a.privateKey, b.publicKey, "channel", "sender");
