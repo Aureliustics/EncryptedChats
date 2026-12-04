@@ -1,0 +1,108 @@
+.vc-encrypted-chats-status {
+    color: var(--text-muted);
+    font: inherit;
+}
+
+.vc-encrypted-chats-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.vc-encrypted-chats-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+    color: var(--text-normal, var(--text-default));
+    line-height: 1.5;
+}
+
+.vc-encrypted-chats-settings p,
+.vc-encrypted-chats-settings h3 {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.vc-encrypted-chats-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding-block: 4px;
+}
+
+.vc-encrypted-chats-field label {
+    font-weight: 600;
+}
+
+.vc-encrypted-chats-field > button,
+.vc-encrypted-chats-settings > button {
+    align-self: flex-start;
+    max-width: 100%;
+    white-space: normal;
+}
+
+.vc-encrypted-chats-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-block: 12px;
+    border-top: 1px solid var(--background-modifier-accent);
+}
+
+.vc-encrypted-chats-actions button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.vc-encrypted-chats-setup-status {
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--background-secondary);
+}
+
+.vc-encrypted-chats-setup-status:empty {
+    display: none;
+}
+
+.vc-encrypted-chats-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 8px;
+    color: var(--text-positive, var(--text-normal));
+    font-size: 0.75rem;
+    font-weight: 600;
+    vertical-align: baseline;
+}
+
+.vc-encrypted-chats-toggle-on {
+    color: var(--status-positive);
+}
+
+.vc-encrypted-chats-toggle-off {
+    color: var(--interactive-muted);
+    opacity: 0.6;
+}
+
+.vc-encrypted-chats-previews {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.vc-encrypted-chats-preview {
+    display: block;
+    max-width: min(400px, 100%);
+    max-height: 320px;
+    object-fit: contain;
+    border-radius: 8px;
+    margin-top: 8px;
+}
+
+.vc-encrypted-chats-preview-status {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    margin-top: 8px;
+}

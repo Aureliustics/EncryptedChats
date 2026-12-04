@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { performance } from "node:perf_hooks";
+import { generateKeys, deriveKey } from "./crypto.ts";
+import { encryptImage, decryptImage, imageMime, MAX_IMAGE_BYTES } from "./imageCrypto.ts";
+
+const a = await generateKeys(), b = await generateKeys();
+const sender = await deriveKey(a.privateKey, b.publicKey, "channel", "sender");
+const receiver = await deriveKey(b.privateKey, a.publicKey, "channel", "sender");
+const original = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV7sAAAAASUVORK5CYII=", "base64"));
+const wire = await encryptImage(sender, original, "channel", "sender");
+assert.equal(wire.length, original.length + 34);
+assert.notDeepEqual(wire.slice(0, original.length), original);
+const restored = await decryptImage(receiver, wire, "channel", "sender");
+assert.deepEqual(restored.bytes, original); assert.equal(restored.mime, "image/png");
+assert.notDeepEqual(wire, await encryptImage(sender, original, "channel", "sender"));
+await assert.rejects(decryptImage(receiver, wire, "other", "sender"));
+await assert.rejects(decryptImage(receiver, wire, "channel", "other"));
+const bad = wire.slice(); bad[bad.length - 1] ^= 1;
+await assert.rejects(decryptImage(receiver, bad, "channel", "sender"));
+const badHeader = wire.slice(); badHeader[0] ^= 1;
+await assert.rejects(decryptImage(receiver, badHeader, "channel", "sender"));
+await assert.rejects(encryptImage(sender, new Uint8Array(MAX_IMAGE_BYTES + 1), "channel", "sender"));
+await assert.rejects(encryptImage(sender, new TextEncoder().encode("<svg>not allowed</svg>"), "channel", "sender"));
+assert.equal(imageMime(new TextEncoder().encode("GIF89a12345678")), "image/gif");
+const large = new Uint8Array(1024 * 1024); large.set(original);
+const start = performance.now();
+for (let i = 0; i < 20; i++) await decryptImage(receiver, await encryptImage(sender, large, "channel", "sender"), "channel", "sender");
+console.log(JSON.stringify({ passed: true, tests: "Image lossless roundtrip, ciphertext, nonce uniqueness, context/tamper checks, unsupported/oversize rejection", oneMiBEncryptDecryptMs: (performance.now() - start) / 20 }, null, 2));

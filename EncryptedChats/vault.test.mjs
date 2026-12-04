@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { generateKeys, publicFromPrivate } from "./crypto.ts";
+import { sealKeys, openKeys } from "./vault.ts";
+
+const pair = await generateKeys();
+assert.equal(await publicFromPrivate(pair.privateKey), pair.publicKey);
+const keys = { ...pair, peerKey: (await generateKeys()).publicKey };
+const context = "test-account/test-dm";
+const password = "a long test-only password";
+const vault = await sealKeys(keys, password, context);
+const stored = JSON.stringify(vault);
+assert.ok(!stored.includes(keys.privateKey));
+assert.ok(!stored.includes(keys.publicKey));
+assert.ok(!stored.includes(password));
+assert.deepEqual(await openKeys(JSON.parse(stored), password, context), keys);
+await assert.rejects(openKeys(vault, "wrong password", context));
+await assert.rejects(openKeys(vault, password, "different-account/test-dm"));
+await assert.rejects(openKeys(vault, password, "test-account/different-dm"));
+const tampered = JSON.parse(stored); tampered.ciphertext[0] ^= 1;
+await assert.rejects(openKeys(tampered, password, context));
+await assert.rejects(sealKeys(keys, "short", context));
+const second = await sealKeys(keys, password, context);
+assert.notDeepEqual(second.salt, vault.salt);
+assert.notDeepEqual(second.iv, vault.iv);
+assert.notDeepEqual(second.ciphertext, vault.ciphertext);
+assert.deepEqual(await openKeys(second, password, context), keys);
+console.log("PASS: private/public identity, persisted vault roundtrip, no plaintext keys/password, wrong-password rejection, account/chat binding, tamper rejection, fresh salt/nonce.");
+
+const withPeer = { ...keys, peerId: '123456789012345678' };
+const migrated = await sealKeys(withPeer, password, context);
+assert.deepEqual(await openKeys(migrated, password, context), withPeer);
+assert.deepEqual(await openKeys(JSON.parse(stored), password, context), keys);
+console.log('PASS: existing v1 vaults still unlock; optional peer ID preserves the exact private/public pair.');

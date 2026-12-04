@@ -1,0 +1,195 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import "./style.css";
+
+import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
+import definePlugin, { OptionType } from "@utils/types";
+import { ChannelStore, Parser, React, showToast, UserStore, useEffect, useState } from "@webpack/common";
+
+import { decrypt, deriveKey, encrypt, PREFIX } from "./crypto";
+import { EncryptionBadge, EncryptionToggle, LockIcon } from "./controls";
+import { GifPreviews } from "./previews";
+import { encryptedUploads, EncryptedImages, handleEncryptedPaste } from "./images";
+import { previewUrl } from "./media";
+import { clearDrafts, Setup } from "./setup";
+
+export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Native edit shows ciphertext; replace the entire text. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message and native edit still use ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting.";
+export const settings = definePluginSettings({
+    encryptPastedImages: { type: OptionType.BOOLEAN, default: false, description: "Encrypt images pasted into the message box before upload in enabled encrypted chats. Unsupported files are blocked. Unlock keys first." },
+    showEncryptionLabel: { type: OptionType.BOOLEAN, default: false, description: "Show the Encrypted text label beside the lock icon next to message authors." },
+    showEncryptedText: { type: OptionType.BOOLEAN, default: false, description: "Show the encrypted code underneath decrypted messages." },
+    lastChannel: { type: OptionType.STRING, default: "", hidden: true, description: "Last selected DM." },
+    blockUnsupported: { type: OptionType.BOOLEAN, default: false, description: "Block unsupported content detected in regular composer sends in encrypted chats." },
+    previewGifs: { type: OptionType.BOOLEAN, default: false, description: "Fetch and display local Tenor/Giphy/GIF previews on desktop. Media hosts see your IP; no Discord embed is needed." },
+    channels: { type: OptionType.STRING, default: "", hidden: true, description: "Channels with encryption and decryption enabled." }
+});
+
+type Session = { account: string; peer: string; outgoing: CryptoKey; incoming: CryptoKey; };
+const sessions = new Map<string, Session>();
+const subscribers = new Set<() => void>();
+function refresh() { for (const listener of subscribers) listener(); }
+function protectedChat(id: string) { return settings.store.channels.split(",").includes(id); }
+export function toggleChannel(id: string, enabled: boolean) {
+    const ids = settings.store.channels.split(",").filter(Boolean);
+    settings.store.channels = (enabled ? [...new Set([...ids, id])] : ids.filter(value => value !== id)).join(",");
+    refresh();
+}
+export function sessionFor(id: string) {
+    const session = sessions.get(id);
+    if (!session || session.account !== UserStore.getCurrentUser()?.id) throw new Error("Unlock this encrypted chat in plugin settings first.");
+    return session;
+}
+export function useSessionRevision() {
+    const [revision, setRevision] = useState(0);
+    useEffect(() => {
+        const update = () => setRevision(value => value + 1);
+        subscribers.add(update);
+        return () => { subscribers.delete(update); };
+    }, []);
+    return revision;
+}
+function notify(message: string) { showToast({ text: message, variant: "critical" }); }
+function unsupportedText(content: string) {
+    if (/<@!?\d+>|<@&\d+>|@everyone|@here/.test(content)) return true;
+    return (content.match(/https?:\/\/[^\s<>]+/g) ?? []).some(url => !settings.store.previewGifs || !previewUrl(url.replace(/[),.!?]+$/, "")));
+}
+
+export function lockChat(channel: string) { sessions.delete(channel); refresh(); }
+
+export async function unlockChat(channel: string, privateKey: string, peerKey: string, peerId?: string) {
+    const dm = ChannelStore.getChannel(channel);
+    const account = UserStore.getCurrentUser()?.id;
+    if (!dm || ![0, 1, 3, 5, 10, 11, 12].includes(dm.type) || !account) throw new Error("Choose a text channel, DM or group DM.");
+    const peer = dm.type === 1 ? dm.recipients[0] : peerId?.trim();
+    if (!peer || !/^\d{15,22}$/.test(peer) || peer === account) throw new Error("Enter the other person's Discord user ID.");
+    if (dm.type === 1 && peerId && peerId !== peer) throw new Error("The user ID does not match this DM.");
+    if (dm.type === 3 && !dm.recipients.includes(peer)) throw new Error("That user is not in this group DM.");
+    const [outgoing, incoming] = await Promise.all([
+        deriveKey(privateKey, peerKey, channel, account), deriveKey(privateKey, peerKey, channel, peer)
+    ]);
+    if (UserStore.getCurrentUser()?.id !== account) throw new Error("Account changed. Reopen settings.");
+    sessions.set(channel, { account, peer, outgoing, incoming }); refresh();
+}
+
+function Decrypted({ message, original }: { message: { content: string; channel_id: string; id: string; author: { id: string; }; }; original: React.ReactNode; }) {
+    const [revision, setRevision] = useState(0);
+    const [result, setResult] = useState<{ source: string; revision: number; text: string; } | null>(null);
+    const [error, setError] = useState("");
+    const { previewGifs, showEncryptedText, channels } = settings.use(["previewGifs", "showEncryptedText", "channels"]);
+    const enabled = channels.split(",").includes(message.channel_id);
+    useEffect(() => {
+        const update = () => setRevision(n => n + 1);
+        subscribers.add(update);
+        return () => { subscribers.delete(update); };
+    }, []);
+    useEffect(() => {
+        let active = true;
+        setResult(null); setError("");
+        if (!enabled) return;
+        (async () => {
+            try {
+                const session = sessionFor(message.channel_id);
+                if (message.author.id !== session.account && message.author.id !== session.peer) throw new Error("Unexpected sender.");
+                const key = message.author.id === session.account ? session.outgoing : session.incoming;
+                const text = await decrypt(key, message.content, message.channel_id, message.author.id);
+                if (active) setResult({ source: message.content, revision, text });
+            } catch (error) { if (active) setError(error instanceof Error && error.message.includes("Unlock") ? "Encrypted message. Unlock saved keys in plugin settings." : "Cannot decrypt with this channel's selected person and keys."); }
+        })();
+        return () => { active = false; };
+    }, [message.content, message.channel_id, message.author.id, revision, enabled]);
+    if (!enabled) return <>
+        <span className="vc-encrypted-chats-status">Enable encryption for this channel to decrypt.</span>
+        {showEncryptedText && <pre className="vc-encrypted-chats-code"><code>{original}</code></pre>}
+    </>;
+    if (!result || result.source !== message.content || result.revision !== revision) return <>
+        <span className="vc-encrypted-chats-status">{error || "Decrypting…"}</span>
+        {showEncryptedText && <pre className="vc-encrypted-chats-code"><code>{message.content}</code></pre>}
+    </>;
+    return <>
+        {Parser.parse(result.text, true, { channelId: message.channel_id, messageId: message.id, allowLinks: true, allowHeading: true, allowList: true, allowEmojiLinks: true })}
+        {previewGifs && <GifPreviews text={result.text} />}
+        {showEncryptedText && <pre className="vc-encrypted-chats-code"><code>{message.content}</code></pre>}
+    </>;
+}
+
+const MessageText = ErrorBoundary.wrap(Decrypted, { fallback: () => <span className="vc-encrypted-chats-status">Unable to display encrypted message.</span> });
+const ImageAttachments = ErrorBoundary.wrap(EncryptedImages, { noop: true });
+
+interface MessageContentProps {
+    message: { content: string; channel_id: string; id: string; author: { id: string; }; };
+    content: React.ReactNode;
+}
+
+export default definePlugin({
+    name: "EncryptedChats",
+    description: LIMITATIONS,
+    authors: [{ name: "Local custom plugin", id: 0n }],
+    dependencies: ["MessageEventsAPI", "ChatInputButtonAPI", "MessageAccessoriesAPI", "MessageDecorationsAPI"],
+    chatBarButton: { icon: LockIcon, render: EncryptionToggle },
+    renderMessageDecoration({ message }) { return <EncryptionBadge message={message} />; },
+    renderMessageAccessory({ message }) { return <ImageAttachments message={message} />; },
+    patches: [{
+        find: ".SEND_FAILED,",
+        replacement: {
+            match: /(let\{className:\i,message:\i[^}]{0,500}\}=)(\i)/,
+            replace: "$1$self.renderMessageProps($2)"
+        }
+    }],
+    renderMessageProps(props: MessageContentProps) {
+        if (!props.message.content.startsWith(PREFIX)) return props;
+        return { ...props, content: [<MessageText key="encrypted-chats-text" message={props.message} original={props.content} />] };
+    },
+    settings,
+    settingsAboutComponent: Setup,
+    start() { window.addEventListener("paste", handleEncryptedPaste, true); },
+    stop() { window.removeEventListener("paste", handleEncryptedPaste, true); sessions.clear(); clearDrafts(); refresh(); },
+    async onBeforeMessageSend(channelId, message, options, props) {
+        if (!protectedChat(channelId)) return;
+        try {
+            const session = sessionFor(channelId);
+            const unsafeAttachments = Boolean(props.hasAttachments || options.uploads?.length) && !(options.uploads?.length && options.uploads.every(upload => encryptedUploads.has(upload.item?.file)));
+            if (settings.store.blockUnsupported && (unsafeAttachments || props.hasStickers || options.stickers?.length || options.stickerIds?.length || options.command || options.messageReference || options.alsoForwardToChannelId || options.scheduledTimestamp || options.mediaMention || message.tts || unsupportedText(message.content))) {
+                throw new Error("Blocked: this send includes content or metadata that cannot be encrypted normally.");
+            }
+            if (!message.content) return;
+            const wire = await encrypt(session.outgoing, message.content, channelId, session.account);
+            if (!protectedChat(channelId)) throw new Error("Encryption was turned off while sending. Send again.");
+            if (sessionFor(channelId) !== session) throw new Error("Chat keys changed while encrypting. Send again.");
+            if (wire.length > 2000) throw new Error("Encrypted message exceeds 2000 characters. Send a shorter message.");
+            message.content = wire;
+            message.validNonShortcutEmojis = [];
+            message.invalidEmojis = [];
+        } catch (error) {
+            notify(error instanceof Error ? error.message : "Encryption failed. Message blocked.");
+            return { cancel: true };
+        }
+    },
+    async onBeforeMessageEdit(channelId, messageId, message) {
+        if (!protectedChat(channelId)) return;
+        try {
+            const session = sessionFor(channelId);
+            if (message.content.startsWith(PREFIX)) throw new Error("Replace the entire ciphertext with your new plaintext before saving.");
+            if (settings.store.blockUnsupported && (message.tts || unsupportedText(message.content))) throw new Error("Blocked: encrypted edits cannot provide native embeds, mention or TTS notifications.");
+            const wire = await encrypt(session.outgoing, message.content, channelId, session.account);
+            if (!protectedChat(channelId)) throw new Error("Encryption was turned off while saving. Save again.");
+            if (sessionFor(channelId) !== session) throw new Error("Chat keys changed while encrypting. Save again.");
+            if (wire.length > 2000) throw new Error("Encrypted edit exceeds 2000 characters.");
+            message.content = wire;
+            message.validNonShortcutEmojis = [];
+            message.invalidEmojis = [];
+        } catch (error) {
+            notify(error instanceof Error ? error.message : "Encryption failed. Edit blocked.");
+            return { cancel: true };
+        }
+    }
+});
+
+
+
+
+
