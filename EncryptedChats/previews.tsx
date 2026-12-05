@@ -8,7 +8,7 @@ import { Button } from "@components/Button";
 import { PluginNative } from "@utils/types";
 import { React, useEffect, useState } from "@webpack/common";
 
-import { previewUrl } from "./media";
+import { bytesFromBase64, previewUrl } from "./media";
 
 function Preview({ url }: { url: string; }) {
     const [media, setMedia] = useState<{ src: string; mime: string; } | null>(null);
@@ -23,7 +23,7 @@ function Preview({ url }: { url: string; }) {
         native.loadGif(url).then(result => {
             if (!active) return;
             if (!result.ok) { setError(result.error); return; }
-            const bytes = Uint8Array.from(atob(result.data), value => value.charCodeAt(0));
+            const bytes = bytesFromBase64(result.data);
             blobUrl = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
             setMedia({ src: blobUrl, mime: result.mime });
         }, () => { if (active) setError("Could not load local preview."); });

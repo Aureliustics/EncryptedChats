@@ -11,6 +11,7 @@ import { ChannelStore, React, SelectedChannelStore, showToast, UploadHandler, us
 
 import { decryptImage, encryptImage, MAX_IMAGE_BYTES } from "./imageCrypto";
 import { sessionFor, settings, useSessionRevision } from "./index";
+import { bytesFromBase64 } from "./media";
 
 export const encryptedUploads = new WeakSet<File>();
 
@@ -75,7 +76,7 @@ function ImagePreview({ message, attachment }: { message: ImageMessage; attachme
                 const result = await native.loadEncryptedImage(attachment.url);
                 if (!active) return;
                 if (!result.ok) throw new Error(result.error);
-                const bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
+                const bytes = bytesFromBase64(result.data);
                 const image = await decryptImage(message.author.id === session.account ? session.outgoing : session.incoming, bytes, message.channel_id, message.author.id);
                 if (!active || sessionFor(message.channel_id) !== session) return;
                 local = URL.createObjectURL(new Blob([image.bytes], { type: image.mime }));

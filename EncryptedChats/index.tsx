@@ -16,7 +16,7 @@ import { EncryptionBadge, EncryptionToggle, LockIcon } from "./controls";
 import { GifPreviews } from "./previews";
 import { encryptedUploads, EncryptedImages, handleEncryptedPaste } from "./images";
 import { previewUrl } from "./media";
-import { clearSearchIndex, installSearchHook, removeSearchHook } from "./nativeSearch";
+import { clearSearchIndex, installSearchHook, markSearchStale, removeSearchHook, trackMessage, untrackMessages, warmSearch } from "./nativeSearch";
 import { clearDrafts, Setup } from "./setup";
 import { promptUnlock, resetUnlockPrompts } from "./unlock";
 
@@ -109,16 +109,11 @@ function interceptEdit(payload: EditPayload) {
 }
 
 function Decrypted({ message, original }: { message: { content: string; channel_id: string; id: string; author: { id: string; }; }; original: React.ReactNode; }) {
-    const [revision, setRevision] = useState(0);
+    const revision = useSessionRevision();
     const [result, setResult] = useState<{ source: string; revision: number; text: string; } | null>(null);
     const [error, setError] = useState("");
     const { previewGifs, showEncryptedText, channels } = settings.use(["previewGifs", "showEncryptedText", "channels"]);
     const enabled = channels.split(",").includes(message.channel_id);
-    useEffect(() => {
-        const update = () => setRevision(n => n + 1);
-        subscribers.add(update);
-        return () => { subscribers.delete(update); };
-    }, []);
     useEffect(() => {
         let active = true;
         setResult(null); setError("");
@@ -179,7 +174,15 @@ export default definePlugin({
     flux: {
         CHANNEL_SELECT({ channelId }: { channelId: string | null; }) {
             if (channelId && settings.store.promptForPassword && protectedChat(channelId) && chatLocked(channelId)) void promptUnlock(channelId, true);
-        }
+        },
+        MESSAGE_CREATE({ channelId, message, optimistic }: { channelId: string; message: { id: string; }; optimistic?: boolean; }) { if (!optimistic) trackMessage(channelId, message); },
+        MESSAGE_UPDATE({ message }: { message: { id: string; channel_id: string; }; }) { trackMessage(message.channel_id, message); },
+        MESSAGE_DELETE({ channelId, id }: { channelId: string; id: string; }) { untrackMessages(channelId, [id]); },
+        MESSAGE_DELETE_BULK({ channelId, ids }: { channelId: string; ids: string[]; }) { untrackMessages(channelId, ids); },
+        CONNECTION_OPEN: markSearchStale,
+        CONNECTION_RESUMED: markSearchStale,
+        SEARCH_ENSURE_SEARCH_STATE: warmSearch,
+        SEARCH_QUERY_TEXT_CHANGE: warmSearch
     },
     settings,
     settingsAboutComponent: Setup,

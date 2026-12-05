@@ -29,3 +29,10 @@ export function mediaFromPage(html: string): string | null {
     }
     return candidates.find(value => { const url = previewUrl(value); return url && /\.(gif|mp4)$/i.test(url.pathname); }) ?? null;
 }
+
+export function bytesFromBase64(value: string): Uint8Array<ArrayBuffer> {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}

@@ -11,6 +11,8 @@ import { mediaFromPage, previewUrl } from "./media";
 type Result = { ok: true; data: string; mime: "image/gif" | "video/mp4"; } | { ok: false; error: string; };
 const cache = new Map<string, { result: Result; size: number; }>();
 let cacheBytes = 0;
+const images = new Map<string, string>();
+let imageBytes = 0;
 let active = 0;
 
 async function download(value: string, limit: number, signal: AbortSignal): Promise<{ bytes: Buffer; type: string; }> {
@@ -47,6 +49,15 @@ async function download(value: string, limit: number, signal: AbortSignal): Prom
     throw new Error("Too many GIF redirects.");
 }
 
+function rememberImage(key: string, data: string) {
+    while (images.size && (imageBytes + data.length > 32 * 1024 * 1024 || images.size >= 8)) {
+        const oldest = images.keys().next().value;
+        if (!oldest) break;
+        imageBytes -= images.get(oldest)?.length ?? 0; images.delete(oldest);
+    }
+    images.set(key, data); imageBytes += data.length;
+}
+
 function attachmentUrl(input: unknown): URL | null {
     if (typeof input !== "string" || input.length > 4096) return null;
     try {
@@ -60,6 +71,11 @@ function attachmentUrl(input: unknown): URL | null {
 export async function loadEncryptedImage(_: IpcMainInvokeEvent, input: unknown): Promise<{ ok: true; data: string; } | { ok: false; error: string; }> {
     const url = attachmentUrl(input);
     if (!url) return { ok: false, error: "Unsupported encrypted attachment URL." };
+    const cached = images.get(url.href);
+    if (cached) {
+        images.delete(url.href); images.set(url.href, cached);
+        return { ok: true, data: cached };
+    }
     if (active >= 4) return { ok: false, error: "Other attachments are loading. Retry shortly." };
     active++;
     try {
@@ -79,7 +95,9 @@ export async function loadEncryptedImage(_: IpcMainInvokeEvent, input: unknown):
                 chunks.push(value);
             }
         } finally { reader.releaseLock(); }
-        return { ok: true, data: Buffer.concat(chunks).toString("base64") };
+        const data = Buffer.concat(chunks).toString("base64");
+        rememberImage(url.href, data);
+        return { ok: true, data };
     } catch { return { ok: false, error: "Could not download encrypted image." }; }
     finally { active--; }
 }
