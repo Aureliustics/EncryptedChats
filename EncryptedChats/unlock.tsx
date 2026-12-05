@@ -10,6 +10,7 @@ import type { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModal, React, showToast, TextInput, UserStore, useEffect, useState } from "@webpack/common";
 
 import { chatLocked, unlockChat } from "./index";
+import { openSetup } from "./setup";
 import { openKeys, SavedKeys, Vault } from "./vault";
 
 let promptOpen = false;
@@ -22,11 +23,11 @@ async function unlockSaved(channel: string, password: string) {
     if (!account) throw new Error("Account unavailable. Try again shortly.");
     const context = `EncryptedChats/vault/v1/${account}/${channel}`;
     const vault = await DataStore.get<Vault>(context);
-    if (!vault) throw new Error("No saved keys for this channel. Set them up in plugin settings.");
+    if (!vault) throw new Error("No saved keys for this channel. Click the lock icon to set them up.");
     let stored: SavedKeys;
     try { stored = await openKeys(vault, password, context); }
     catch { throw new Error("Wrong vault password or damaged saved keys."); }
-    if (!stored.peerKey) throw new Error("These saved keys have no peer public key. Finish setup in plugin settings.");
+    if (!stored.peerKey) throw new Error("These saved keys have no peer public key. Right-click the lock icon and choose Encryption setup to finish.");
     await unlockChat(channel, stored.privateKey, stored.peerKey, stored.peerId);
 }
 
@@ -67,7 +68,7 @@ export async function promptUnlock(channel: string, automatic = false) {
     const vault = account ? await DataStore.get<Vault>(`EncryptedChats/vault/v1/${account}/${channel}`).catch(() => undefined) : undefined;
     if (!vault || !chatLocked(channel)) {
         promptOpen = false;
-        if (!vault && !automatic) showToast({ text: "No saved keys for this channel. Set them up in plugin settings.", variant: "critical" });
+        if (!vault && !automatic) openSetup(channel);
         return;
     }
     openModal(modal => <UnlockPrompt channel={channel} modal={modal} />);
