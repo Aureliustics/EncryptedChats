@@ -16,15 +16,17 @@ import { EncryptionBadge, EncryptionToggle, LockIcon } from "./controls";
 import { GifPreviews } from "./previews";
 import { encryptedUploads, EncryptedImages, handleEncryptedPaste } from "./images";
 import { previewUrl } from "./media";
+import { clearSearchIndex, installSearchHook, removeSearchHook } from "./nativeSearch";
 import { clearDrafts, Setup } from "./setup";
 import { promptUnlock, resetUnlockPrompts } from "./unlock";
 
-export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Protect for me only encrypts a server channel or thread to yourself alone with a key derived from your own private key. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text, so use Search encrypted messages (lock right-click menu or plugin settings), which decrypts recent channel history locally in memory. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting: a vault password prompt appears when you open a protected channel, send, edit or turn encryption on while locked.";
+export const LIMITATIONS = "Encrypts text, emojis and GIF URLs for one selected person per DM, group DM or server text channel. Reuse the existing DM pair by user ID. Other members cannot decrypt. Protect for me only encrypts a server channel or thread to yourself alone with a key derived from your own private key. Encrypts PNG/JPEG/GIF/WebP images up to 8 MiB through Attach encrypted image (or right-click the lock), or Ctrl+V when Encrypt pasted images is enabled. Regular uploads, stickers, polls, voice messages, reactions, calls, activity, reply/forward metadata and bot commands are not encrypted. Encrypted images use .ecimg attachments, not Discord thumbnails; originals never upload through the dedicated action. Discord search, notification text, link/GIF embeds and mention notifications cannot read encrypted text, so the plugin adds locally decrypted matches from recent history to Discord's search results in unlocked protected channels. Optional local previews fetch Tenor/Giphy page animations and supported direct GIF/MP4 URLs on desktop, then display local media. Hosts see your request. Unsupported hosts remain links; previews have size/time limits. Editing your own message opens its decrypted text and re-encrypts it on save; unlock keys first. The optional blocker only covers regular composer sends and edits, not uploads before send, reactions, polls, commands, forwarding or other bypass paths. Decrypted text uses the normal message body. Encrypted code is hidden unless Show encrypted text is enabled. Copy Message still uses ciphertext. Both users need this plugin and matching keys. No forward secrecy or replay protection. Keys must be unlocked after restarting: a vault password prompt appears when you open a protected channel, send, edit or turn encryption on while locked.";
 export const settings = definePluginSettings({
     encryptPastedImages: { type: OptionType.BOOLEAN, default: false, description: "Encrypt images pasted into the message box before upload in enabled encrypted chats. Unsupported files are blocked. Unlock keys first." },
     showEncryptionLabel: { type: OptionType.BOOLEAN, default: false, description: "Show the Encrypted text label beside the lock icon next to message authors." },
     showEncryptedText: { type: OptionType.BOOLEAN, default: false, description: "Show the encrypted code underneath decrypted messages." },
     promptForPassword: { type: OptionType.BOOLEAN, default: true, description: "Ask for your vault password when you open a protected channel whose keys are locked." },
+    nativeSearch: { type: OptionType.BOOLEAN, default: true, description: "Add locally decrypted encrypted messages to Discord's own search results in unlocked protected channels. The first search scans recent history." },
     lastChannel: { type: OptionType.STRING, default: "", hidden: true, description: "Last selected DM." },
     blockUnsupported: { type: OptionType.BOOLEAN, default: false, description: "Block unsupported content detected in regular composer sends in encrypted chats." },
     previewGifs: { type: OptionType.BOOLEAN, default: false, description: "Fetch and display local Tenor/Giphy/GIF previews on desktop. Media hosts see your IP; no Discord embed is needed." },
@@ -39,6 +41,7 @@ export function protectedChat(id: string) { return settings.store.channels.split
 export function toggleChannel(id: string, enabled: boolean) {
     const ids = settings.store.channels.split(",").filter(Boolean);
     settings.store.channels = (enabled ? [...new Set([...ids, id])] : ids.filter(value => value !== id)).join(",");
+    if (!enabled) clearSearchIndex(id);
     refresh();
 }
 export function sessionFor(id: string) {
@@ -65,7 +68,7 @@ function unsupportedText(content: string) {
     return (content.match(/https?:\/\/[^\s<>]+/g) ?? []).some(url => !settings.store.previewGifs || !previewUrl(url.replace(/[),.!?]+$/, "")));
 }
 
-export function lockChat(channel: string) { sessions.delete(channel); refresh(); }
+export function lockChat(channel: string) { sessions.delete(channel); clearSearchIndex(channel); refresh(); }
 
 export async function unlockChat(channel: string, privateKey: string, peerKey: string, peerId?: string) {
     const dm = ChannelStore.getChannel(channel);
@@ -183,11 +186,13 @@ export default definePlugin({
     start() {
         window.addEventListener("paste", handleEncryptedPaste, true);
         FluxDispatcher._interceptors.push(interceptEdit);
+        installSearchHook();
     },
     stop() {
         window.removeEventListener("paste", handleEncryptedPaste, true);
         const index = FluxDispatcher._interceptors.indexOf(interceptEdit);
         if (index !== -1) FluxDispatcher._interceptors.splice(index, 1);
+        removeSearchHook();
         sessions.clear(); clearDrafts(); resetUnlockPrompts(); refresh();
     },
     async onBeforeMessageSend(channelId, message, options, props) {

@@ -6,8 +6,8 @@
 
 import * as DataStore from "@api/DataStore";
 import { Button } from "@components/Button";
-import { ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalProps, ModalRoot, ModalSize, openModal } from "@utils/modal";
-import { React, showToast, TextInput, UserStore, useEffect, useState } from "@webpack/common";
+import type { RenderModalProps } from "@vencord/discord-types";
+import { Modal, openModal, React, showToast, TextInput, UserStore, useEffect, useState } from "@webpack/common";
 
 import { chatLocked, unlockChat } from "./index";
 import { openKeys, SavedKeys, Vault } from "./vault";
@@ -30,7 +30,7 @@ async function unlockSaved(channel: string, password: string) {
     await unlockChat(channel, stored.privateKey, stored.peerKey, stored.peerId);
 }
 
-function UnlockPrompt({ channel, modal }: { channel: string; modal: ModalProps; }) {
+function UnlockPrompt({ channel, modal }: { channel: string; modal: RenderModalProps; }) {
     const [password, setPassword] = useState("");
     const [status, setStatus] = useState("");
     const [busy, setBusy] = useState(false);
@@ -48,23 +48,16 @@ function UnlockPrompt({ channel, modal }: { channel: string; modal: ModalProps; 
         } catch (error) { setStatus(error instanceof Error ? error.message : "Could not unlock this chat."); }
         finally { setBusy(false); }
     }
-    return <ModalRoot {...modal} size={ModalSize.SMALL}>
-        <ModalHeader>
-            <h3 className="vc-encrypted-chats-modal-title">Unlock encrypted chat</h3>
-            <ModalCloseButton onClick={modal.onClose} />
-        </ModalHeader>
-        <ModalContent>
-            <div className="vc-encrypted-chats-settings" onKeyDown={event => { if (event.key === "Enter") void submit(); }}>
-                <p>Enter your local vault password (not your Discord password) to unlock the saved keys for this chat.</p>
-                <TextInput aria-label="Local vault password" placeholder="Local vault password" type="password" value={password} onChange={setPassword} disabled={busy} autoFocus />
-                <p className="vc-encrypted-chats-setup-status" role="status">{status}</p>
-            </div>
-        </ModalContent>
-        <ModalFooter>
-            <Button disabled={busy || !password} onClick={() => void submit()}>Unlock</Button>
-            <Button variant="secondary" onClick={modal.onClose}>Cancel</Button>
-        </ModalFooter>
-    </ModalRoot>;
+    return <Modal {...modal} size="sm" title="Unlock encrypted chat" actions={[
+        { text: "Unlock", variant: "primary", onClick: () => void submit(), disabled: busy || !password, loading: busy },
+        { text: "Cancel", variant: "secondary", onClick: modal.onClose }
+    ]}>
+        <div className="vc-encrypted-chats-settings" onKeyDown={event => { if (event.key === "Enter") void submit(); }}>
+            <p>Enter your local vault password (not your Discord password) to unlock the saved keys for this chat.</p>
+            <TextInput aria-label="Local vault password" placeholder="Local vault password" type="password" value={password} onChange={setPassword} disabled={busy} autoFocus />
+            <p className="vc-encrypted-chats-setup-status" role="status">{status}</p>
+        </div>
+    </Modal>;
 }
 
 export async function promptUnlock(channel: string, automatic = false) {

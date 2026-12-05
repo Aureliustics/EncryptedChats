@@ -13,7 +13,6 @@ import { deriveKey, fingerprint, generateKeys, publicFromPrivate } from "./crypt
 import { LIMITATIONS, lockChat, settings, toggleChannel, unlockChat } from "./index";
 import { openKeys, SavedKeys, sealKeys, Vault } from "./vault";
 import { attachEncryptedImage } from "./images";
-import { openSearch } from "./search";
 
 const drafts = new Map<string, SavedKeys>();
 export function clearDrafts() { drafts.clear(); }
@@ -128,7 +127,6 @@ function ChatKeys({ account, channel }: { account: string; channel: string; }) {
             setStatus(`Saved locally. Channel protected for you only with a key derived from your private key. Your fingerprint: ${await fingerprint(value.publicKey)}. Back up your private key and vault password.`);
         })}>Protect for me only</Button>
         <Button disabled={busy} onClick={() => run(() => attachEncryptedImage(channel))}>Attach encrypted image</Button>
-        <Button disabled={busy} onClick={() => openSearch(channel)}>Search encrypted messages</Button>
         <Button disabled={busy} onClick={() => {
             lockChat(channel); drafts.delete(context); setKeys(emptyKeys()); setPassword("");
             setStatus("Locked. Saved keys remain on this device. Enter the vault password and click Unlock saved keys to restore them.");
