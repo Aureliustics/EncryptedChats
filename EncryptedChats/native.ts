@@ -6,7 +6,6 @@
 
 import type { IpcMainInvokeEvent } from "electron";
 
-import { MAX_CONTAINER_OVERHEAD } from "./container";
 import { mediaFromPage, previewUrl } from "./media";
 
 type Result = { ok: true; data: string; mime: "image/gif" | "video/mp4"; } | { ok: false; error: string; };
@@ -81,7 +80,7 @@ export async function loadEncryptedImage(_: IpcMainInvokeEvent, input: unknown):
     active++;
     try {
         const response = await fetch(url, { redirect: "error", credentials: "omit", signal: AbortSignal.timeout(15000) });
-        const cap = 8 * 1024 * 1024 + 34 + MAX_CONTAINER_OVERHEAD;
+        const cap = 8 * 1024 * 1024 + 34;
         if (!response.ok || !response.body) return { ok: false, error: "Attachment unavailable. Reopen the channel to refresh expired links." };
         if (Number(response.headers.get("content-length")) > cap) { await response.body.cancel(); return { ok: false, error: "Encrypted image is too large." }; }
         const reader = response.body.getReader();

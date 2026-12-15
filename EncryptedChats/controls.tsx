@@ -8,7 +8,6 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { IconComponent } from "@utils/types";
 import { ContextMenuApi, Menu, React, showToast } from "@webpack/common";
 
-import { isEncryptedImage } from "./container";
 import { chatLocked, settings, toggleChannel } from "./index";
 import { attachEncryptedImage } from "./images";
 import { hasSavedKeys, openSetup } from "./setup";
@@ -21,7 +20,7 @@ export const LockIcon: IconComponent = ({ width = 20, height = 20, className }) 
 
 export function EncryptionBadge({ message }: { message: { content: string; channel_id: string; attachments?: { filename: string; }[]; }; }) {
     const { showEncryptionLabel, channels } = settings.use(["showEncryptionLabel", "channels"]);
-    if (!message.content.startsWith("EC1:") && !message.attachments?.some(attachment => isEncryptedImage(attachment.filename))) return null;
+    if (!message.content.startsWith("EC1:") && !message.attachments?.some(attachment => /\.ecimg$/i.test(attachment.filename))) return null;
     const title = channels.split(",").includes(message.channel_id) ? "Encrypted message format. Decryption requires matching unlocked keys." : "Encrypted message format. Decryption is off for this channel.";
     return <span className="vc-encrypted-chats-badge" title={title} aria-label={title} role="img"><LockIcon width={12} height={12} />{showEncryptionLabel && " Encrypted"}</span>;
 }
