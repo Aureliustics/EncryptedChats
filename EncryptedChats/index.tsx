@@ -62,6 +62,7 @@ export function useSessionRevision() {
     return revision;
 }
 function notify(message: string) { showToast({ text: message, variant: "critical" }); }
+function messageLimit() { return UserStore.getCurrentUser()?.premiumType === 2 ? 4000 : 2000; }
 function unsupportedText(content: string) {
     if (/<@!?\d+>|<@&\d+>|@everyone|@here/.test(content)) return true;
     return (content.match(/https?:\/\/[^\s<>]+/g) ?? []).some(url => !settings.store.previewGifs || !previewUrl(url.replace(/[),.!?]+$/, "")));
@@ -209,7 +210,7 @@ export default definePlugin({
             const wire = await encrypt(session.outgoing, message.content, channelId, session.account);
             if (!protectedChat(channelId)) throw new Error("Encryption was turned off while sending. Send again.");
             if (sessionFor(channelId) !== session) throw new Error("Chat keys changed while encrypting. Send again.");
-            if (wire.length > 2000) throw new Error("Encrypted message exceeds 2000 characters. Send a shorter message.");
+            if (wire.length > messageLimit()) throw new Error(`Encrypted message exceeds your ${messageLimit()} character limit (encryption makes text about a third longer). Send a shorter message.`);
             message.content = wire;
             message.validNonShortcutEmojis = [];
             message.invalidEmojis = [];
@@ -228,7 +229,7 @@ export default definePlugin({
             const wire = await encrypt(session.outgoing, message.content, channelId, session.account);
             if (!protectedChat(channelId)) throw new Error("Encryption was turned off while saving. Save again.");
             if (sessionFor(channelId) !== session) throw new Error("Chat keys changed while encrypting. Save again.");
-            if (wire.length > 2000) throw new Error("Encrypted edit exceeds 2000 characters.");
+            if (wire.length > messageLimit()) throw new Error(`Encrypted edit exceeds your ${messageLimit()} character limit.`);
             message.content = wire;
             message.validNonShortcutEmojis = [];
             message.invalidEmojis = [];
